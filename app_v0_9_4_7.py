@@ -2,6 +2,7 @@ from pathlib import Path
 import json
 import hashlib
 import time
+import unicodedata
 import urllib.request
 import urllib.error
 import pandas as pd
@@ -50,6 +51,11 @@ def get_rosters(league_id):
 def get_users(league_id):
     return sleeper_get(f"/league/{league_id}/users")
 
+def search_key(text):
+    """Lowercase and strip accents so "el nino" finds "El Niño"."""
+    decomposed = unicodedata.normalize("NFKD", str(text))
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+
 def format_counts(roster_positions):
     counts = {}
     for p in roster_positions or []:
@@ -96,7 +102,7 @@ st.caption("USER → LEAGUE → GRAPH · WoRP math unchanged · Slot eligibility
 with st.sidebar:
     st.header("Sleeper")
     username = st.text_input("Username", placeholder="Sleeper username")
-    season = st.selectbox("League season", [2026, 2025, 2024, 2023], index=0)
+    season = st.selectbox("League season", [2027, 2026, 2025, 2024, 2023], index=1)
     connect = st.button("Connect", type="primary", use_container_width=True)
     if history_source:
         st.divider()
@@ -145,10 +151,10 @@ league_search = st.text_input(
 )
 
 if league_search.strip():
-    needle = league_search.strip().lower()
+    needle = search_key(league_search.strip())
     filtered_labels = [
         label for label in league_map
-        if needle in label.lower()
+        if needle in search_key(label)
     ]
 else:
     filtered_labels = list(league_map.keys())
