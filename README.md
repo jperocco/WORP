@@ -2,13 +2,23 @@
 
 **Wins over Replacement Player** para ligas de fantasy football com formato personalizado (Sleeper).
 
-O app conecta um usuário do Sleeper, recalcula 2023–2025 com a pontuação exata da liga escolhida e mostra:
+O app conecta um usuário do Sleeper, recalcula as três temporadas mais recentes com a pontuação exata da liga escolhida e mostra:
 
 - **Lineup Economics**: quanto cada slot do lineup representa da pontuação esperada;
 - **Roster Construction**: faixas por posição derivadas da economia da própria liga;
 - **Roster Scenarios**: editor de elencos completos para comparação.
 
 `WoRP semanal = P(vitória com o jogador) − P(vitória com o substituto)`, via simulação Monte Carlo empírica.
+
+## Temporadas: sempre as mais novas
+
+O app lê a situação da NFL no Sleeper e avança sozinho, sem trocar ano no código (`worp_seasons.py`):
+
+- **Padrão:** as três temporadas completas mais recentes, na janela de WoRP e no Lineup Economics.
+- **Temporada em andamento:** aparece como opção de janela, só com as semanas já fechadas e com aviso na tela. Vira padrão quando a temporada regular termina.
+- **Temporada da liga:** a lista inclui o ano mais novo em que o Sleeper já permite criar ligas.
+
+As faixas históricas de Roster Construction vêm de pesquisa encerrada com 2023–2025 e não avançam sozinhas.
 
 ## Versões
 
@@ -25,6 +35,7 @@ Decisões de produto e próximos passos: [`docs/WORP_PRODUCT_STATUS_2026-09-15.m
 ```
 app_v0_9_4_7.py                     app atual (o atalho Abrir_WoRP_Lab.command abre o app_v0_*.py de versão mais alta na raiz)
 worp_engine.py                      motor WoRP V0.2.1
+worp_seasons.py                     regra das temporadas: sempre as mais novas
 sleeper_native_loader.py            leitura de ligas e pontuação do Sleeper
 worp_league_reading_v0_9_5.py       leitura estrutural da liga
 worp_lineup_economics_v0_9_4.py     painel Lineup Economics

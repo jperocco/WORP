@@ -66,7 +66,7 @@ Example flexible slot:
 Product requirements:
 
 - use fantasy points recalculated with the exact Sleeper scoring settings of the selected league;
-- use the agreed 2023–2025 scoring basis;
+- use the three newest complete seasons as the scoring basis (rolling; see the 2027-01-01 decision below);
 - render visual cards, not a methodology-heavy table;
 - make the percentage the dominant number;
 - show `pts/week` directly below it;
@@ -264,3 +264,13 @@ Historical references remain intact. If a reference extends beyond capacity, the
 Ten focused tests pass, including actual Streamlit AppTest edit/save/compare/league-switch flows. New app compiles. Live user screenshot review remains pending. Full implementation update: WORP_UPDATE_ROSTER_SCENARIOS_V0_9_4_7.md.
 
 Engine V0.2.1, Core research and Lineup Economics remain unchanged. This is a scenario editor, not the unresolved automatic full-roster recommender.
+
+## 2027-01-01 — Seasons always roll to the newest
+
+The user decided that the app and its documentation always follow the newest year. This supersedes the fixed 2023–2025 basis, including for the otherwise frozen Lineup Economics panel.
+
+- Default basis for the WoRP window and Lineup Economics: the three newest complete regular seasons. 2023–2025 until the 2026 regular season closes, then 2024–2026, and so on each year.
+- An in-progress season is offered as a WoRP window using completed weeks only, with an on-screen notice and its own cache entry. It never enters Lineup Economics before it closes.
+- The league-season list includes the newest season for which Sleeper allows league creation.
+- Seasons derive from Sleeper's `/state/nfl` in `worp_seasons.py`; do not hardcode years in the app.
+- Unchanged: engine math, Lineup Economics method, and the Roster Construction historical envelopes, which remain 2023–2025 research evidence. Dated research records keep their original years.
