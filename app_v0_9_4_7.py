@@ -39,6 +39,16 @@ def sleeper_get(path):
     with urllib.request.urlopen(req, timeout=12) as response:
         return json.loads(response.read().decode("utf-8"))
 
+def weeks_completed(season, state):
+    """Regular-season weeks fully played, so an in-progress week never enters WoRP."""
+    current = int(state["season"])
+    if int(season) != current:
+        return 18 if int(season) < current else 0
+    season_type = state.get("season_type")
+    if season_type == "regular":
+        return max(0, min(18, int(state["week"]) - 1))
+    return 0 if season_type == "pre" else 18
+
 def get_user(username):
     return sleeper_get(f"/user/{username.strip()}")
 
@@ -220,13 +230,30 @@ st.caption(
     "league-specific historical positional curve and observed player board."
 )
 
+try:
+    latest_weeks = weeks_completed(CURRENT_SEASON, sleeper_get("/state/nfl"))
+except Exception:
+    latest_weeks = 0  # Unknown progress: do not offer a possibly partial season.
+
+window_map = {
+    "2023–2025": (2023, 2024, 2025),
+    "2022–2024": (2022, 2023, 2024),
+    "2021–2023": (2021, 2022, 2023),
+}
+if latest_weeks > 0:
+    window_map = {"2024–2026": (2024, 2025, 2026), **window_map}
+
 control_a, control_b, control_c = st.columns([1.4, 1, 1])
 
 with control_a:
     window_label = st.selectbox(
         "3-Year window",
-        ["2023–2025", "2022–2024", "2021–2023"],
-        index=0,
+        list(window_map),
+        index=list(window_map).index("2023–2025") if latest_weeks < 18 else 0,
+        format_func=lambda x: (
+            f"{x} (2026 through week {latest_weeks})"
+            if x == "2024–2026" and latest_weeks < 18 else x
+        ),
         help=(
             "The selected league's current scoring settings are applied to all "
             "three historical seasons."
@@ -249,12 +276,13 @@ with control_c:
         help="Historical results are persisted by scoring + format + season after the first calculation. 8,000 remains the validated control setting.",
     )
 
-window_map = {
-    "2023–2025": (2023, 2024, 2025),
-    "2022–2024": (2022, 2023, 2024),
-    "2021–2023": (2021, 2022, 2023),
-}
 selected_seasons = window_map[window_label]
+last_week = latest_weeks if CURRENT_SEASON in selected_seasons else 18
+if last_week < 18:
+    st.info(
+        f"2026 is still in progress: only weeks 1–{last_week} are included, "
+        "so its season totals are lower than those of a full season."
+    )
 
 compute = st.button(
     "Calculate league-specific 3-Year WoRP",
@@ -263,15 +291,22 @@ compute = st.button(
 )
 
 @st.cache_data(ttl=86400, show_spinner=False)
-def load_scored_history_cached(seasons, scoring_json):
+def load_scored_history_cached(seasons, scoring_json, last_week=18):
     """Cache expensive Sleeper historical input preparation separately from Monte Carlo."""
     sc = json.loads(scoring_json)
     player_map = fetch_player_map()
-    all_weeks, endpoint_log = load_sleeper_player_weeks(
-        seasons=tuple(seasons),
-        scoring_settings=sc,
-        player_map=player_map,
-    )
+    frames, endpoint_log = [], {}
+    for season_i in seasons:
+        through = last_week if int(season_i) == CURRENT_SEASON else 18
+        frame, log = load_sleeper_player_weeks(
+            seasons=(int(season_i),),
+            scoring_settings=sc,
+            weeks=range(1, through + 1),
+            player_map=player_map,
+        )
+        frames.append(frame)
+        endpoint_log.update(log)
+    all_weeks = pd.concat(frames, ignore_index=True)
     validate_weekly_contract(all_weeks)
     return all_weeks, endpoint_log
 
@@ -282,7 +317,7 @@ ENGINE_CACHE_DIR = Path.home() / ".worp_lab" / "season_rankings_v0_2_2"
 
 def _season_ranking_cache_path(
     teams, qb, rb, wr, te, flex, superflex, scoring_json,
-    season, n_sims, seed, replacement_band=6, rbwr_flex=0,
+    season, n_sims, seed, replacement_band=6, rbwr_flex=0, last_week=18,
 ):
     payload = {
         "engine": ENGINE_CACHE_VERSION,
@@ -293,6 +328,9 @@ def _season_ranking_cache_path(
         "season": int(season), "n_sims": int(n_sims), "seed": int(seed),
         "replacement_band": int(replacement_band),
     }
+    # A partial season gets its own cache entry, so it is never reused as final.
+    if int(season) == CURRENT_SEASON and int(last_week) < 18:
+        payload["last_week"] = int(last_week)
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     digest = hashlib.sha256(raw).hexdigest()[:24]
     ENGINE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -306,7 +344,7 @@ from worp_league_reading_v0_9_5 import build_league_reading
 @st.cache_data(show_spinner=False)
 def calculate_league_intelligence_cached(
     teams, qb, rb, wr, te, flex, superflex, scoring_json,
-    seasons=(2023, 2024, 2025), n_sims=4000, seed=7, rbwr_flex=0
+    seasons=(2023, 2024, 2025), n_sims=4000, seed=7, rbwr_flex=0, last_week=18
 ):
     from worp_engine import LeagueSettings, calculate_season_worp
     t_calc0 = time.perf_counter()
@@ -336,7 +374,7 @@ def calculate_league_intelligence_cached(
         cache_paths[int(season_i)] = _season_ranking_cache_path(
             teams, qb, rb, wr, te, flex, superflex, scoring_json,
             int(season_i), int(n_sims), int(seed), replacement_band=6,
-            rbwr_flex=int(rbwr_flex),
+            rbwr_flex=int(rbwr_flex), last_week=int(last_week),
         )
 
     missing_seasons = []
@@ -356,7 +394,7 @@ def calculate_league_intelligence_cached(
             cache_hits[season_i] = False
 
     if missing_seasons:
-        all_weeks, endpoint_log = load_scored_history_cached(tuple(seasons), scoring_json)
+        all_weeks, endpoint_log = load_scored_history_cached(tuple(seasons), scoring_json, int(last_week))
         t_after_load = time.perf_counter()
         for season_i in missing_seasons:
             season_df = all_weeks[all_weeks["season"] == int(season_i)].copy()
@@ -1812,6 +1850,7 @@ calc_key = (
     tuple(league.get("roster_positions", []) or []),
     json.dumps(league.get("scoring_settings", {}) or {}, sort_keys=True),
     selected_seasons,
+    last_week,
     int(n_sims_ui),
 )
 
@@ -1845,6 +1884,7 @@ if compute:
                 seasons=selected_seasons,
                 n_sims=int(n_sims_ui),
                 rbwr_flex=counts.get("WRRB_FLEX", 0),
+                last_week=last_week,
             )
 
             st.session_state["worp_result_key"] = calc_key
