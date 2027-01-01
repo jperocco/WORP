@@ -8,11 +8,11 @@ import urllib.error
 import pandas as pd
 import streamlit as st
 from sleeper_native_loader import load_sleeper_player_weeks, fetch_player_map, validate_weekly_contract
+from worp_seasons import season_plan
 
 st.set_page_config(page_title="WoRP Lab", page_icon="Ⓦ", layout="wide")
 
 API = "https://api.sleeper.app/v1"
-CURRENT_SEASON = 2026
 DATA_CANDIDATES = [
     Path("worp_2016_2025_normalized.csv"),
     Path("worp_2016_2025_rankings.csv"),
@@ -38,16 +38,6 @@ def sleeper_get(path):
     )
     with urllib.request.urlopen(req, timeout=12) as response:
         return json.loads(response.read().decode("utf-8"))
-
-def weeks_completed(season, state):
-    """Regular-season weeks fully played, so an in-progress week never enters WoRP."""
-    current = int(state["season"])
-    if int(season) != current:
-        return 18 if int(season) < current else 0
-    season_type = state.get("season_type")
-    if season_type == "regular":
-        return max(0, min(18, int(state["week"]) - 1))
-    return 0 if season_type == "pre" else 18
 
 def get_user(username):
     return sleeper_get(f"/user/{username.strip()}")
@@ -106,13 +96,23 @@ def build_three_year_curve(df, seasons=(2023, 2024, 2025), top_n=50):
 
 history, history_source = load_history()
 
+try:
+    plan = season_plan(sleeper_get("/state/nfl"))
+except Exception:
+    plan = season_plan(None)
+NEWEST_SEASON = plan["newest"]
+NEWEST_WEEKS = plan["newest_weeks"]
+
 st.title("WoRP Lab")
 st.caption("USER → LEAGUE → GRAPH · WoRP math unchanged · Slot eligibility V0.2.2 · UI V0.9.4.7")
 
 with st.sidebar:
     st.header("Sleeper")
     username = st.text_input("Username", placeholder="Sleeper username")
-    season = st.selectbox("League season", [2027, 2026, 2025, 2024, 2023], index=1)
+    season = st.selectbox(
+        "League season", plan["league_seasons"],
+        index=plan["league_seasons"].index(plan["default_league_season"]),
+    )
     connect = st.button("Connect", type="primary", use_container_width=True)
     if history_source:
         st.divider()
@@ -230,18 +230,7 @@ st.caption(
     "league-specific historical positional curve and observed player board."
 )
 
-try:
-    latest_weeks = weeks_completed(CURRENT_SEASON, sleeper_get("/state/nfl"))
-except Exception:
-    latest_weeks = 0  # Unknown progress: do not offer a possibly partial season.
-
-window_map = {
-    "2023–2025": (2023, 2024, 2025),
-    "2022–2024": (2022, 2023, 2024),
-    "2021–2023": (2021, 2022, 2023),
-}
-if latest_weeks > 0:
-    window_map = {"2024–2026": (2024, 2025, 2026), **window_map}
+window_map = plan["windows"]
 
 control_a, control_b, control_c = st.columns([1.4, 1, 1])
 
@@ -249,10 +238,10 @@ with control_a:
     window_label = st.selectbox(
         "3-Year window",
         list(window_map),
-        index=list(window_map).index("2023–2025") if latest_weeks < 18 else 0,
+        index=list(window_map).index(plan["default_window"]),
         format_func=lambda x: (
-            f"{x} (2026 through week {latest_weeks})"
-            if x == "2024–2026" and latest_weeks < 18 else x
+            f"{x} ({NEWEST_SEASON} through week {NEWEST_WEEKS})"
+            if NEWEST_SEASON in window_map[x] and NEWEST_WEEKS < 18 else x
         ),
         help=(
             "The selected league's current scoring settings are applied to all "
@@ -277,10 +266,10 @@ with control_c:
     )
 
 selected_seasons = window_map[window_label]
-last_week = latest_weeks if CURRENT_SEASON in selected_seasons else 18
+last_week = NEWEST_WEEKS if NEWEST_SEASON in selected_seasons else 18
 if last_week < 18:
     st.info(
-        f"2026 is still in progress: only weeks 1–{last_week} are included, "
+        f"{NEWEST_SEASON} is still in progress: only weeks 1–{last_week} are included, "
         "so its season totals are lower than those of a full season."
     )
 
@@ -297,7 +286,7 @@ def load_scored_history_cached(seasons, scoring_json, last_week=18):
     player_map = fetch_player_map()
     frames, endpoint_log = [], {}
     for season_i in seasons:
-        through = last_week if int(season_i) == CURRENT_SEASON else 18
+        through = last_week if int(season_i) == NEWEST_SEASON else 18
         frame, log = load_sleeper_player_weeks(
             seasons=(int(season_i),),
             scoring_settings=sc,
@@ -329,7 +318,7 @@ def _season_ranking_cache_path(
         "replacement_band": int(replacement_band),
     }
     # A partial season gets its own cache entry, so it is never reused as final.
-    if int(season) == CURRENT_SEASON and int(last_week) < 18:
+    if int(season) == NEWEST_SEASON and int(last_week) < 18:
         payload["last_week"] = int(last_week)
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     digest = hashlib.sha256(raw).hexdigest()[:24]
@@ -2127,7 +2116,7 @@ else:
         st.markdown("##### Lineup Economics")
         st.caption("How much of this league's expected starting-lineup scoring comes from each slot — and which positions fill flexible slots.")
         try:
-            _pw,_ = load_sleeper_player_weeks([2023,2024,2025], _sc, player_map=fetch_player_map())
+            _pw,_ = load_sleeper_player_weeks(plan["lineup_seasons"], _sc, player_map=fetch_player_map())
             lineup_rows=build_lineup_scoring_share(_pw,_teams,_qb,_rb,_wr,_te,_flex,_superflex,_rbwr_flex)
             cards=[]
             for lr in lineup_rows:
@@ -2147,7 +2136,7 @@ else:
             .ls-slot{font-weight:700;font-size:15px;margin-bottom:10px}.ls-share{font-weight:800;font-size:34px;line-height:1.05}.ls-label{font-size:11px;opacity:.62;margin-top:4px}.ls-pts{font-size:16px;margin:10px 0 8px}.ls-mix{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;font-size:12px;opacity:.72;line-height:1.45;min-height:18px}
             </style>""",unsafe_allow_html=True)
             st.markdown('<div class="ls-grid">'+''.join(cards)+'</div>',unsafe_allow_html=True)
-            st.caption("Historical 2023–25 average under this league's exact Sleeper scoring. Share is fantasy-point contribution to the expected starting lineup; flexible-slot mix is modeled positional occupancy. WoRP is not used in this panel.")
+            st.caption(f"Historical {plan['default_window']} average under this league's exact Sleeper scoring. Share is fantasy-point contribution to the expected starting lineup; flexible-slot mix is modeled positional occupancy. WoRP is not used in this panel.")
         except Exception as exc:
             st.caption(f"Lineup Economics unavailable: {exc}")
 
